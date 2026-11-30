@@ -84,6 +84,23 @@ app.get("/api/health", (req, res) => {
     res.json({ success: true, message: "Men's Wear server is running" });
 });
 
+app.get("/api/products", async (req, res) => {
+    try {
+        const { rows } = await db.query(
+            `SELECT p.id, p.name, p.slug, p.description, p.price, p.stock_quantity,
+                    p.image_url, c.name AS category_name
+             FROM products p
+             LEFT JOIN categories c ON c.id = p.category_id
+             WHERE p.status = 'active'
+             ORDER BY p.created_at DESC`
+        );
+        res.json({ success: true, products: rows });
+    } catch (error) {
+        console.error("Error fetching public products:", error.message);
+        res.status(500).json({ success: false, message: "Could not load products." });
+    }
+});
+
 app.get("/api/db-check", async (req, res) => {
     try {
         const { rows } = await db.query(

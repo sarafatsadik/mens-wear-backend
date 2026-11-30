@@ -1,0 +1,205 @@
+﻿const express = require("express");
+const bcrypt = require("bcryptjs");
+const db = require("../config/db");
+
+const router = express.Router();
+
+function publicUser(user) {
+    return {
+        id: user.id,
+        fullName: user.full_name,
+        email: user.email,
+        phone: user.phone,
+        role: user.role
+    };
+}
+
+function createUserSession(req, user) {
+    return new Promise((resolve, reject) => {
+        req.session.regenerate((error) => {
+            if (error) return reject(error);
+
+            req.session.user = publicUser(user);
+
+            req.session.save((saveError) => {
+                if (saveError) return reject(saveError);
+                resolve(req.session.user);
+            });
+        });
+    });
+}
+
+// CUSTOMER REGISTRATION
+router.post("/register", async (req, res) => {
+    try {
+        const fullName = String(req.body.fullName || "").trim();
+        const email = String(req.body.email || "").trim().toLowerCase();
+        const phone = String(req.body.phone || "").trim();
+        const password = String(req.body.password || "");
+
+        if (!fullName || !email || !phone || !password) {
+            return res.status(400).json({
+                success: false,
+                message: "Please complete all fields."
+            });
+        }
+
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            return res.status(400).json({
+                success: false,
+                message: "Please enter a valid email address."
+            });
+        }
+
+        if (password.length < 8) {
+            return res.status(400).json({
+                success: false,
+                message: "Password must be at least 8 characters."
+            });
+        }
+
+        const [existing] = await db.query(
+            "SELECT id FROM users WHERE email = ? OR phone = ? LIMIT 1",
+            [email, phone]
+        );
+
+        if (existing.length) {
+            return res.status(409).json({
+                success: false,
+                message: "This email or phone number is already registered."
+            });
+        }
+
+        const passwordHash = await bcrypt.hash(password, 12);
+
+        const [result] = await db.query(
+            `INSERT INTO users (full_name, email, phone, password_hash, role)
+             VALUES (?, ?, ?, ?, 'customer')`,
+            [fullName, email, phone, passwordHash]
+        );
+
+        const [users] = await db.query(
+            "SELECT id, full_name, email, phone, role FROM users WHERE id = ?",
+            [result.insertId]
+        );
+
+        const user = await createUserSession(req, users[0]);
+
+        res.status(201).json({
+            success: true,
+            message: "Your account has been created successfully.",
+            user
+        });
+    } catch (error) {
+        console.error("Registration error:", error.message);
+
+        if (error.code === "ER_DUP_ENTRY") {
+            return res.status(409).json({
+                success: false,
+                message: "This email or phone number is already registered."
+            });
+        }
+
+        res.status(500).json({
+            success: false,
+            message: "Registration failed. Please try again."
+        });
+    }
+});
+
+// EMAIL OR PHONE LOGIN
+router.post("/login", async (req, res) => {
+    try {
+        const identifier = String(req.body.identifier || "").trim();
+        const password = String(req.body.password || "");
+
+        if (!identifier || !password) {
+            return res.status(400).json({
+                success: false,
+                message: "Enter your email or phone number and password."
+            });
+        }
+
+        const normalizedEmail = identifier.toLowerCase();
+
+        const [users] = await db.query(
+            `SELECT id, full_name, email, phone, password_hash, role
+             FROM users
+             WHERE LOWER(email) = ? OR phone = ?
+             LIMIT 1`,
+            [normalizedEmail, identifier]
+        );
+
+        if (!users.length) {
+            return res.status(401).json({
+                success: false,
+                message: "Invalid email/phone number or password."
+            });
+        }
+
+        const user = users[0];
+        const passwordMatches = await bcrypt.compare(
+            password,
+            user.password_hash
+        );
+
+        if (!passwordMatches) {
+            return res.status(401).json({
+                success: false,
+                message: "Invalid email/phone number or password."
+            });
+        }
+
+        const sessionUser = await createUserSession(req, user);
+
+        res.json({
+            success: true,
+            message: "Login successful.",
+            user: sessionUser
+        });
+    } catch (error) {
+        console.error("Login error:", error.message);
+
+        res.status(500).json({
+            success: false,
+            message: "Login failed. Please try again."
+        });
+    }
+});
+
+// CHECK CURRENT LOGIN
+router.get("/me", (req, res) => {
+    if (!req.session.user) {
+        return res.json({
+            success: true,
+            authenticated: false
+        });
+    }
+
+    res.json({
+        success: true,
+        authenticated: true,
+        user: req.session.user
+    });
+});
+
+// LOGOUT
+router.post("/logout", (req, res) => {
+    req.session.destroy((error) => {
+        if (error) {
+            return res.status(500).json({
+                success: false,
+                message: "Could not log out."
+            });
+        }
+
+        res.clearCookie("menswear.sid");
+
+        res.json({
+            success: true,
+            message: "Logged out successfully."
+        });
+    });
+});
+
+module.exports = router;

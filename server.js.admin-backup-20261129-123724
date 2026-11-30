@@ -1,0 +1,77 @@
+﻿require("dotenv").config();
+
+const express = require("express");
+const path = require("path");
+const session = require("express-session");
+const MySQLStore = require("express-mysql-session")(session);
+const db = require("./config/db");
+const authRoutes = require("./routes/auth");
+
+const app = express();
+const PORT = process.env.PORT || 4000;
+
+if (!process.env.SESSION_SECRET) {
+    throw new Error("SESSION_SECRET is missing from backend/.env");
+}
+
+const sessionStore = new MySQLStore({
+    host: process.env.DB_HOST,
+    port: Number(process.env.DB_PORT || 3306),
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    database: process.env.DB_NAME,
+    createDatabaseTable: true,
+    schema: {
+        tableName: "sessions"
+    }
+});
+
+app.use(express.json());
+
+app.use(session({
+    name: "menswear.sid",
+    secret: process.env.SESSION_SECRET,
+    store: sessionStore,
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: false,
+        maxAge: 7 * 24 * 60 * 60 * 1000
+    }
+}));
+
+app.get("/api/health", (req, res) => {
+    res.json({
+        success: true,
+        message: "Men's Wear server is running"
+    });
+});
+
+app.get("/api/db-check", async (req, res) => {
+    try {
+        await db.query("SELECT 1");
+
+        res.json({
+            success: true,
+            message: "MySQL database connected successfully"
+        });
+    } catch (error) {
+        console.error("Database connection error:", error.message);
+
+        res.status(500).json({
+            success: false,
+            message: "Database connection failed"
+        });
+    }
+});
+
+app.use("/api/auth", authRoutes);
+
+// Serve the actual storefront from localhost:4000
+app.use(express.static(path.join(__dirname, "..", "frontend")));
+
+app.listen(PORT, () => {
+    console.log(`Men's Wear is running at http://localhost:${PORT}`);
+});

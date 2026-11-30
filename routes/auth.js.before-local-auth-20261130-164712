@@ -1,0 +1,76 @@
+const express = require("express");
+const db = require("../config/db");
+const verifyNeonToken = require("../middleware/verify-neon-token");
+
+const router = express.Router();
+
+function publicUser(user) {
+    return {
+        id: user.id,
+        fullName: user.full_name,
+        email: user.email,
+        phone: user.phone,
+        role: user.role
+    };
+}
+
+function saveUserSession(req, user) {
+    return new Promise((resolve, reject) => {
+        req.session.regenerate(error => {
+            if (error) return reject(error);
+            req.session.user = publicUser(user);
+            req.session.save(saveError => {
+                if (saveError) return reject(saveError);
+                resolve(req.session.user);
+            });
+        });
+    });
+}
+
+router.post("/session", verifyNeonToken, async (req, res) => {
+    try {
+        const { rows: authUsers } = await db.query(
+            'SELECT id, name, email FROM neon_auth."user" WHERE id = $1',
+            [req.authUserId]
+        );
+        if (!authUsers.length) {
+            return res.status(401).json({ success: false, message: "Neon Auth user was not found." });
+        }
+
+        const authUser = authUsers[0];
+        const { rows } = await db.query(
+            `INSERT INTO users (auth_user_id, full_name, email, role)
+             VALUES ($1, $2, $3, 'customer')
+             ON CONFLICT (auth_user_id) DO UPDATE
+             SET full_name = EXCLUDED.full_name, email = EXCLUDED.email
+             RETURNING id, full_name, email, phone, role`,
+            [authUser.id, authUser.name, authUser.email]
+        );
+
+        const user = await saveUserSession(req, rows[0]);
+        res.json({ success: true, user });
+    } catch (error) {
+        console.error("Neon Auth session sync failed:", error.message);
+        res.status(500).json({ success: false, message: "Could not create an app session." });
+    }
+});
+
+router.get("/me", (req, res) => {
+    if (!req.session.user) {
+        return res.json({ success: true, authenticated: false });
+    }
+    res.json({ success: true, authenticated: true, user: req.session.user });
+});
+
+router.post("/logout", (req, res) => {
+    req.session.destroy(error => {
+        if (error) {
+            console.error("App session logout failed:", error.message);
+            return res.status(500).json({ success: false, message: "Could not log out." });
+        }
+        res.clearCookie("menswear.sid");
+        res.json({ success: true, message: "Logged out successfully." });
+    });
+});
+
+module.exports = router;

@@ -1,8 +1,9 @@
-﻿const path = require("path");
+const path = require("path");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env.local") });
 require("dotenv").config({ path: path.join(__dirname, ".env") });
 
 const express = require("express");
+const cors = require("cors");
 const session = require("express-session");
 const PgSession = require("connect-pg-simple")(session);
 const db = require("./config/db");
@@ -15,6 +16,21 @@ const styleFeedRoutes = require("./routes/style-feed");
 
 const app = express();
 app.set("trust proxy", 1);
+
+const allowedOrigins = (process.env.CORS_ORIGIN || "https://frontend-alpha-black-78.vercel.app")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+app.use(cors({
+    origin(origin, callback) {
+        if (!origin || allowedOrigins.includes(origin)) {
+            return callback(null, true);
+        }
+        return callback(new Error("Not allowed by CORS"));
+    },
+    credentials: true
+}));
 const PORT = process.env.PORT || 4000;
 const ADMIN_EMAIL = "adminmenswear@gmail.com";
 
